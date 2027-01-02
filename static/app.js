@@ -183,10 +183,10 @@ function renderPredictions(d) {
   const p = d.predictions;
   const b = p.basis;
   $("#pred-basis").innerHTML = b
-    ? `VDOT &amp; Riegel based on your best recent effort: <b>${esc(b.label)} in ${esc(b.time_fmt)}</b> (${esc(fmtDate(ts(b.date), true))}, VDOT ${num(b.vdot, 1)}).
+    ? `VDOT &amp; Riegel based on your best effort of the last 4 months: <b>${esc(b.label)} in ${esc(b.time_fmt)}</b> (${esc(fmtDate(ts(b.date), true))}, VDOT ${num(b.vdot, 1)}).
        Tanda uses your last 8 weeks: ${num(p.volume.weekly_km, 1)} km/week at ${esc(p.volume.mean_pace_fmt || "—")}.`
     : "Run a few harder efforts (≥ 3 km) to unlock VDOT and Riegel predictions.";
-  const cols = [["actual_fmt", "Your best (4 mo)"], ["garmin_fmt", "Garmin"], ["vdot_fmt", "VDOT"], ["riegel_fmt", "Riegel"], ["tanda_fmt", "Tanda"], ["consensus_fmt", "Consensus"], ["pace_fmt", "Pace"]];
+  const cols = [["actual_fmt", "Fastest split (4 mo)"], ["garmin_fmt", "Garmin"], ["vdot_fmt", "VDOT"], ["riegel_fmt", "Riegel"], ["tanda_fmt", "Tanda"], ["consensus_fmt", "Consensus"], ["pace_fmt", "Pace"]];
   $("#pred-table").innerHTML = `<thead><tr><th>Race</th>${cols.map(([, h]) => `<th class="num">${h}</th>`).join("")}</tr></thead><tbody>
     ${p.rows.map((r) => `<tr><td class="strong">${r.race}</td>${cols.map(([k]) => `<td class="num ${k === "consensus_fmt" ? "strong" : ""}">${dash(r[k])}</td>`).join("")}</tr>`).join("")}</tbody>`;
   $("#pred-notes").innerHTML = p.notes.map(esc).join("<br>");
@@ -233,7 +233,7 @@ function renderFitnessCharts(d) {
   draw("c-vo2", [
     line("Garmin", pts(v.garmin_series), css("--s1")),
     line("HR-based estimate", pts(v.hr_estimate_series), css("--s2")),
-    line("VDOT (6-wk best)", pts(v.vdot_series), css("--s3"), { stepped: true, tension: 0 }),
+    line("VDOT (4-mo best)", pts(v.vdot_series), css("--s3"), { stepped: true, tension: 0 }),
   ], { yFmt: (x) => num(x, 0) });
 
   const pred = d.predictions.garmin_series[state.race] || [];

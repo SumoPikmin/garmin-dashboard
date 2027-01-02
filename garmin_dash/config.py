@@ -20,6 +20,11 @@ DEFAULT_SETTINGS = {
     "sex": "male",  # "male" | "female" — only used for the Banister TRIMP factor
     # Optional goal race shown on the dashboard. Leave name empty to hide it.
     "goal_race": {"name": "", "date": "", "distance_km": 42.195, "target_time": ""},
+    # Timed tests Garmin can't recognise as such, e.g. a 12-minute Cooper test:
+    # {"label": "Cooper test", "date": "2026-05-01", "distance_m": 2500, "time": "12:00"}
+    "benchmarks": [],
+    # False if your watch's heart rate can't be trusted: hides HR-based estimates and advice.
+    "hr_reliable": True,
     "sleep_goal_h": 8,
     # How far back the first full sync goes.
     "history_days": 730,

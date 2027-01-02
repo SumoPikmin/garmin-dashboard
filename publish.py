@@ -5,6 +5,9 @@ Local, once:
                                                      your PC and GitHub never invalidate each other)
     .venv\\Scripts\\python publish.py bundle          -> state.enc (DB + cloud token + settings, encrypted)
 
+    .venv\\Scripts\\python publish.py push-settings   send your local settings.json to the hosted dashboard
+                                                     (keeps its database and Garmin token as they are)
+
 GitHub Actions (see .github/workflows/sync.yml):
     publish.py restore state.enc   ->  sync.py  ->  publish.py build site  ->  publish.py save state.enc
 
@@ -18,8 +21,10 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 from garmin_dash import analytics, crypto, db
@@ -75,6 +80,39 @@ def restore(src: Path) -> None:
     print(f"Restored database, settings and Garmin token to {DATA_DIR} / {TOKEN_DIR}.")
 
 
+def replace_settings(blob: bytes) -> bytes:
+    """Encrypted state with only settings.json swapped for the local one."""
+    raw = crypto.decrypt_state(blob, state_key())
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as old, tarfile.open(fileobj=buf, mode="w:gz") as new:
+        for m in old.getmembers():
+            if m.isfile() and m.name != "settings.json":
+                new.addfile(m, old.extractfile(m))
+        new.add(SETTINGS_PATH, arcname="settings.json")
+    return crypto.encrypt_state(buf.getvalue(), state_key())
+
+
+def push_settings() -> None:
+    json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))  # stop here on a typo
+
+    def git(*args: str, cwd: Path = ROOT) -> bytes:
+        return subprocess.run(["git", *args], cwd=cwd, check=True, stdout=subprocess.PIPE).stdout
+
+    git("fetch", "--depth=1", "origin", "state")
+    old = git("rev-parse", "FETCH_HEAD").decode().strip()
+    blob = replace_settings(git("show", f"{old}:state.enc"))
+    url = git("remote", "get-url", "origin").decode().strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        git("init", "-q", "-b", "state", cwd=work)
+        (work / "state.enc").write_bytes(blob)
+        git("add", "state.enc", cwd=work)
+        git("-c", "user.name=dashboard", "-c", "user.email=dashboard@localhost", "commit", "-qm", "update settings", cwd=work)
+        # the lease refuses the push if a sync saved newer state in the meantime
+        git("push", "-q", f"--force-with-lease=state:{old}", url, "state", cwd=work)
+    print("Settings sent. Run the sync workflow to rebuild the dashboard.")
+
+
 def build(out: Path) -> None:
     password = os.getenv("DASHBOARD_PASSWORD") or getpass.getpass("Dashboard password (hidden): ")
     if len(password) < 12:
@@ -113,6 +151,8 @@ if __name__ == "__main__":
         bundle(Path(rest[0] if rest else "state.enc"), TOKEN_DIR)
     elif cmd == "restore":
         restore(Path(rest[0] if rest else "state.enc"))
+    elif cmd == "push-settings":
+        push_settings()
     elif cmd == "build":
         build(Path(rest[0] if rest else "site"))
     else:

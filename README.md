@@ -29,11 +29,16 @@ Copy `settings.example.json` to `settings.json`. Here you can set a **goal race*
 (countdown, target pace, predicted time and gap, VDOT needed), a sleep goal, and
 override max/resting HR if Garmin's values are off.
 
+- `benchmarks`: timed tests Garmin can't spot, such as a Cooper test. They count as efforts for VDOT and Riegel.
+- `hr_reliable`: set to `false` if your watch's heart rate is off, to hide HR-based estimates and advice.
+
+For the hosted dashboard, run `publish.py push-settings` afterwards, then the sync workflow.
+
 ## What's on the dashboard
 
 | Section | From Garmin | Calculated here |
 |---|---|---|
-| VO2max | Garmin VO2max history, fitness age | HR-based VO2max per run (%HRR ≈ %VO2R, Daniels oxygen cost), rolling 6-week best **VDOT**, Uth estimate, age/sex category |
+| VO2max | Garmin VO2max history, fitness age | HR-based VO2max per run (%HRR ≈ %VO2R, Daniels oxygen cost), rolling 4-month best **VDOT**, Uth estimate, age/sex category |
 | Race predictions | Garmin 5K/10K/Half/Marathon + trend | **VDOT** (Daniels), **Riegel** from your best recent effort, **Tanda** marathon model (8-week km/week + mean pace), consensus (median) |
 | Training load | Training status, acute/chronic load, 4-week load focus, readiness, endurance and hill scores, lactate threshold | Banister **TRIMP** per activity, **fitness/fatigue/form** (CTL/ATL/TSB), **ACWR** 7:28 with risk bands, monotony and strain, weekly ramp rate |
 | Volume | Activities | Weekly hours by sport, run km plus longest run, 12-month heatmap, YTD vs last year, streak |
@@ -100,5 +105,5 @@ data/garmin.sqlite         your data (gitignored)
   on its own, so one failing endpoint only blanks that part. The sync output and
   the dashboard footer name anything that failed.
 - The calculated numbers are estimates. VDOT and Riegel assume a race-like effort
-  exists in the last 6 weeks. Tanda is the most realistic marathon number when your
+  exists in the last 4 months. Tanda is the most realistic marathon number when your
   long-run volume is low.

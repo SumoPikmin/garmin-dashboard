@@ -3,6 +3,10 @@
   "resting_hr": null,
   "sex": "male",
   "sleep_goal_h": 8,
+  "hr_reliable": true,
+  "benchmarks": [
+    {"label": "Cooper test", "date": "2027-05-01", "distance_m": 2900, "time": "12:00"}
+  ],
   "history_days": 730,
   "goal_race": {
     "name": "Berlin Marathon",

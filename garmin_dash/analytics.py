@@ -17,6 +17,7 @@ from .config import load_settings
 RACES = {"5K": 5000.0, "10K": 10000.0, "Half": 21097.5, "Marathon": 42195.0}
 GARMIN_RACE_KEYS = {"5K": "time5K", "10K": "time10K", "Half": "timeHalfMarathon", "Marathon": "timeMarathon"}
 SPLIT_KEYS = {1000: "1K", 1609: "Mile", 5000: "5K", 10000: "10K", 21098: "Half", 42195: "Marathon"}
+EFFORT_WINDOW_DAYS = 120  # races and tests are rare, so a short window falls back to easy training runs
 PR_TYPES = {1: "1K", 2: "Mile", 3: "5K", 4: "10K", 5: "Half", 6: "Marathon", 7: "Longest run"}
 
 
@@ -229,15 +230,17 @@ def vo2max_section(d: Data) -> dict:
     for i, p in enumerate(hr_points):
         window = [q["value"] for q in hr_points[max(0, i - 7): i + 1]]
         hr_trend.append({"date": p["date"], "value": round(st.median(window), 1)})
+    if not d.settings.get("hr_reliable", True):
+        hr_trend = []
 
-    # VDOT from best efforts: rolling 6-week best.
+    # VDOT from best efforts: rolling best over the effort window.
     efforts = best_efforts(d)
     vdot_trend = []
     if efforts:
         start = date.fromisoformat(efforts[0]["date"])
         day = start
         while day <= d.today:
-            lo = (day - timedelta(days=42)).isoformat()
+            lo = (day - timedelta(days=EFFORT_WINDOW_DAYS)).isoformat()
             window = [e["vdot"] for e in efforts if lo < e["date"] <= day.isoformat()]
             if window:
                 vdot_trend.append({"date": day.isoformat(), "value": round(max(window), 1)})
@@ -284,8 +287,16 @@ def _vo2_category(v: float | None, age: float | None, sex: str) -> str | None:
 
 # ---------------------------------------------------------------- best efforts & predictions
 def best_efforts(d: Data) -> list[dict]:
-    """Candidate race-like efforts: Garmin fastest splits (≥ 3 km) or whole runs ≥ 3 km."""
+    """Candidate race-like efforts: Garmin fastest splits (≥ 3 km) or whole runs ≥ 3 km,
+    plus timed tests from settings. 'race_like' marks efforts where the run was about that distance,
+    i.e. not just the fastest stretch of a longer run."""
     out = []
+    for b in d.settings.get("benchmarks") or []:
+        dist, t = _f(b.get("distance_m")), parse_time(b.get("time", ""))
+        v = vdot(dist, t)
+        if v and b.get("date") and b["date"] <= d.today.isoformat():
+            out.append({"date": b["date"], "distance_m": dist, "time_s": t, "label": b.get("label") or "Test",
+                        "vdot": round(v, 1), "activity_id": None, "name": b.get("label") or "Test", "race_like": True})
     for a in d.runs:
         raw = a["raw"]
         found = False
@@ -295,7 +306,8 @@ def best_efforts(d: Data) -> list[dict]:
                 v = vdot(dist, t)
                 if v and 20 < v < 90:
                     out.append({"date": a["date"], "distance_m": dist, "time_s": t, "label": label,
-                                "vdot": round(v, 1), "activity_id": a["activity_id"], "name": a["name"]})
+                                "vdot": round(v, 1), "activity_id": a["activity_id"], "name": a["name"],
+                                "race_like": (a["distance_m"] or 0) <= dist * 1.1})
                     found = True
         t = a["moving_s"] or a["duration_s"]
         if not found and a["distance_m"] >= 3000 and t:
@@ -303,11 +315,11 @@ def best_efforts(d: Data) -> list[dict]:
             if v and 20 < v < 90:
                 out.append({"date": a["date"], "distance_m": a["distance_m"], "time_s": t,
                             "label": f"{a['distance_m'] / 1000:.1f} km", "vdot": round(v, 1),
-                            "activity_id": a["activity_id"], "name": a["name"]})
+                            "activity_id": a["activity_id"], "name": a["name"], "race_like": True})
     return sorted(out, key=lambda e: e["date"])
 
 
-def current_vdot(d: Data, efforts: list[dict], days: int = 42) -> dict:
+def current_vdot(d: Data, efforts: list[dict], days: int = EFFORT_WINDOW_DAYS) -> dict:
     cutoff = (d.today - timedelta(days=days)).isoformat()
     recent = [e for e in efforts if e["date"] > cutoff] or efforts[-10:]
     best = max(recent, key=lambda e: e["vdot"])
@@ -337,7 +349,8 @@ def predictions_section(d: Data) -> dict:
     vol = training_volume_stats(d)
     basis = current_vdot(d, efforts) if efforts else None
     rows = []
-    recent_cut = (d.today - timedelta(days=120)).isoformat()
+    recent_cut = (d.today - timedelta(days=EFFORT_WINDOW_DAYS)).isoformat()
+    low_volume = vol["weekly_km"] < 50
     for race, dist in RACES.items():
         row = {"race": race, "distance_m": dist}
         g = _f((latest or {}).get(GARMIN_RACE_KEYS[race]))
@@ -346,14 +359,18 @@ def predictions_section(d: Data) -> dict:
         if mine:
             best = min(mine, key=lambda e: e["time_s"])
             row["actual"], row["actual_fmt"], row["actual_date"] = best["time_s"], fmt_time(best["time_s"]), best["date"]
-            if g:
+            if g and best["race_like"]:
                 row["garmin_gap_pct"] = round(100 * (best["time_s"] - g) / g, 1)
         if basis:
             row["vdot"] = time_for_vdot(basis["vdot"], dist)
             row["riegel"] = riegel(basis["time_s"], basis["distance_m"], dist)
         if race == "Marathon" and vol["weekly_km"] > 5 and vol["mean_pace"]:
             row["tanda"] = tanda_marathon(vol["weekly_km"], vol["mean_pace"])
-        values = [row[k] for k in ("garmin", "vdot", "riegel", "tanda") if row.get(k)]
+        keys = ("garmin", "vdot", "riegel", "tanda")
+        if row.get("tanda") and low_volume:
+            # Short efforts overrate the marathon at low mileage, so they don't count here.
+            keys = ("garmin", "tanda", "actual")
+        values = [row[k] for k in keys if row.get(k)]
         row["consensus"] = st.median(values) if values else None
         for k in ("garmin", "vdot", "riegel", "tanda", "consensus"):
             if row.get(k):
@@ -376,9 +393,9 @@ def predictions_section(d: Data) -> dict:
         notes.append(f"Garmin's predictor is {abs(m):.0f}% {'optimistic' if m > 0 else 'pessimistic'} for you: "
                      f"your actual best times over the same distances (last 4 months) are {'slower' if m > 0 else 'faster'} "
                      f"than its predictions. The VDOT/Riegel columns are based on what you actually ran.")
-    if vol["weekly_km"] < 50:
-        notes.append(f"Marathon predictions from short efforts assume marathon-specific training; "
-                     f"you're averaging {vol['weekly_km']:.0f} km/week, so Tanda's volume-based number is the realistic one.")
+    if low_volume:
+        notes.append(f"You're averaging {vol['weekly_km']:.0f} km/week, so the marathon consensus leaves out VDOT and Riegel: "
+                     f"they assume marathon-specific training.")
     return {
         "rows": rows,
         "basis": basis and {**basis, "time_fmt": fmt_time(basis["time_s"])},
@@ -854,9 +871,12 @@ def insights(sections: dict) -> list[dict]:
         add("warn", f"Averaging {r['sleep_7d_h']:.1f} h sleep this week — {r['sleep_debt_7d_h']:.1f} h short of your goal over 7 nights.")
     if r.get("components", {}).get("hrv_z") is not None and r["components"]["hrv_z"] < -1:
         add("warn", "HRV the last 3 nights is clearly below your baseline.")
-    if i.get("verdict"):
+    hr_ok = sections.get("hr_reliable", True)
+    if not hr_ok:
+        add("info", "Heart rate is marked as unreliable, so intensity and efficiency advice is hidden. Training load still uses it.")
+    if hr_ok and i.get("verdict"):
         add("info" if i["easy_pct"] >= 75 else "warn", f"Last 4 weeks: {i['easy_pct']:.0f}% easy / {i['moderate_pct']:.0f}% moderate / {i['hard_pct']:.0f}% hard — {i['verdict']}.")
-    if e.get("ef_change_pct") is not None:
+    if hr_ok and e.get("ef_change_pct") is not None:
         ch = e["ef_change_pct"]
         add("good" if ch > 1 else "warn" if ch < -2 else "info",
             f"Aerobic efficiency {ch:+.1f}% vs 3 months ago (more speed per heartbeat is better).")
@@ -893,7 +913,7 @@ def build_dashboard(conn, today: date | None = None) -> dict:
         "activities": safe("activities", lambda: activities_list(d), []),
     }
     sections["goal"] = safe("goal", lambda: goal_section(d, preds), None)
-    sections["insights"] = safe("insights", lambda: insights(sections), [])
+    sections["insights"] = safe("insights", lambda: insights({**sections, "hr_reliable": d.settings.get("hr_reliable", True)}), [])
     profile = d.sd("profile")
     sections["meta"] = {
         "today": d.today.isoformat(),
